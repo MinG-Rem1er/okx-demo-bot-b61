@@ -1,0 +1,64 @@
+name: Run Bot Bai 61 OKX Demo (Hourly)
+
+on:
+  schedule:
+    # Chạy tại phút thứ 2 mỗi giờ (UTC) ngay sau khi đóng nến 1H / 1D
+    - cron: '2 * * * *'
+  # Cho phép bấm chạy thử thủ công bất cứ lúc nào trên tab Actions
+  workflow_dispatch:
+
+# Cấp quyền ghi để workflow tự commit & push file state JSON vào repo
+permissions:
+  contents: write
+
+# Chống chạy chồng chéo nếu GitHub delay lịch cron, tránh xung đột file state JSON
+concurrency:
+  group: okx-demo-bot-b61-state-lock
+  cancel-in-progress: false
+
+jobs:
+  run-trading-cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Bot Bai 61 (OKX Demo | Live Locked)
+        env:
+          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
+          OKX_DEMO_API_SECRET: ${{ secrets.OKX_DEMO_API_SECRET }}
+          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python bot_b61_okx_demo.py
+
+      - name: Commit and push updated state & logs
+        if: always()
+        run: |
+          mkdir -p deployment_artifacts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deployment_artifacts/
+          if git diff --staged --quiet; then
+            echo "Không có thay đổi mới trong deployment_artifacts/."
+          else
+            git commit -m "chore(bot-b61): update OKX demo state & log [skip ci]"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "${{ github.ref_name }}"
+          fi
