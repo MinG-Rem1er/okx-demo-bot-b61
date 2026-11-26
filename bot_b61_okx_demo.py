@@ -381,14 +381,18 @@ def run_cycle():
       "inst_id": INST_ID,
       "rules": {"minSz": min_sz_str, "minBuyWithFeeBuffer": min_buy_with_fee_buffer_str, "lotSz": lot_sz_str, "tickSz": tick_sz_str},
       "market": {"close": close_now, "regime": reg_now, "signal": sig_now, "mode": mode_now, "proba_up": round(p_now, 4)},
-      "bot_isolated_account": {
-          "budget_cap_usdt": BOT_BUDGET_CAP_USDT,
-          "bot_usdt_free": state["bot_usdt_free"],
-          "bot_btc_held": state["bot_btc_held"],
-          "bot_equity_usdt": bot_equity_after,
-          "day_return_pct": day_ret_after,
-          "halted": state["halted"],
-      },
+      "bot_isolated_account":     st = {
+        "budget_cap_usdt": BOT_BUDGET_CAP_USDT,
+        "bot_usdt_free": BOT_BUDGET_CAP_USDT,
+        "bot_btc_held": 0.0,
+        "day_date_utc": today_str,
+        "day_start_equity_usdt": BOT_BUDGET_CAP_USDT,
+        "last_regime": None,
+        "last_daily_report_date_utc": None,
+        "halted": False,
+        "halt_reason": None,
+        "orders_history": [],
+    },
       "action_taken": action_taken,
   }
   with open(LOG_PATH, "a", encoding="utf-8") as f:
