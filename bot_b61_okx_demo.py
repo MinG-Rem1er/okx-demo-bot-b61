@@ -37,11 +37,11 @@ def load_dotenv(env_path: str):
 
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-# --- CÔNG TẮC AN TOÀN & CẤU HÌNH VPS ---
+# --- CÔNG TẮC AN TOÀN & CẤU HÌNH VPS / GITHUB ACTIONS ---
 LIVE_TRADING_ENABLED = False          # Khóa cứng tài khoản thật
 DEMO_ORDER_EXECUTION_ENABLED = True   # Cho phép khớp lệnh thử trên OKX Demo
-NOTIFY_ON_REGIME_CHANGE = True        # Báo Telegram khi thị trường đổi pha (VD: BEAR -> TACTICAL_SWING)
-NOTIFY_HEARTBEAT_HOUR_UTC = 0         # Gửi 1 báo cáo tổng kết mỗi ngày lúc 00:xx UTC (đặt None để tắt)
+NOTIFY_ON_REGIME_CHANGE = True        # Báo Telegram khi thị trường đổi pha
+NOTIFY_DAILY_REPORT = True            # Tự động gửi 1 báo cáo tổng kết vào lượt chạy đầu tiên mỗi ngày UTC
 
 OKX_DEMO_API_KEY = os.environ.get("OKX_DEMO_API_KEY", "").strip()
 OKX_DEMO_API_SECRET = os.environ.get("OKX_DEMO_API_SECRET", "").strip()
@@ -64,6 +64,7 @@ LOG_PATH = os.path.join(ARTIFACTS_DIR, "okx_demo_execution_log_b61.jsonl")
 
 def send_telegram_alert(message: str) -> bool:
   if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+    print("[Telegram] Bỏ qua gửi tin (thiếu TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID).")
     return False
   url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
   payload = urllib.parse.urlencode({
@@ -76,7 +77,9 @@ def send_telegram_alert(message: str) -> bool:
     req = urllib.request.Request(url, data=payload, method="POST")
     with urllib.request.urlopen(req, timeout=12) as resp:
       res = json.loads(resp.read().decode("utf-8"))
-      return bool(res.get("ok"))
+      ok = bool(res.get("ok"))
+      print(f"[Telegram] Trạng thái gửi tin: {'OK' if ok else res}")
+      return ok
   except Exception as exc:
     print(f"[Telegram] Lỗi gửi tin: {exc}")
     return False
@@ -168,10 +171,13 @@ def load_or_init_bot_state(today_str: str, ref_price: float) -> dict:
         "day_date_utc": today_str,
         "day_start_equity_usdt": BOT_BUDGET_CAP_USDT,
         "last_regime": None,
+        "last_daily_report_date_utc": None,
         "halted": False,
         "halt_reason": None,
         "orders_history": [],
     }
+  if "last_daily_report_date_utc" not in st:
+    st["last_daily_report_date_utc"] = None
   if st.get("day_date_utc") != today_str:
     st["day_date_utc"] = today_str
     st["day_start_equity_usdt"] = round(st["bot_usdt_free"] + st["bot_btc_held"] * ref_price, 4)
@@ -376,23 +382,30 @@ def run_cycle():
 
   log_record = {
       "logged_at_utc": now_utc.isoformat(),
-      "environment": "OKX_DEMO_VPS_24_7",
+      "environment": "OKX_DEMO_GITHUB_ACTIONS",
       "live_trading_enabled": bool(LIVE_TRADING_ENABLED),
       "inst_id": INST_ID,
-      "rules": {"minSz": min_sz_str, "minBuyWithFeeBuffer": min_buy_with_fee_buffer_str, "lotSz": lot_sz_str, "tickSz": tick_sz_str},
-      "market": {"close": close_now, "regime": reg_now, "signal": sig_now, "mode": mode_now, "proba_up": round(p_now, 4)},
-      "bot_isolated_account":     st = {
-        "budget_cap_usdt": BOT_BUDGET_CAP_USDT,
-        "bot_usdt_free": BOT_BUDGET_CAP_USDT,
-        "bot_btc_held": 0.0,
-        "day_date_utc": today_str,
-        "day_start_equity_usdt": BOT_BUDGET_CAP_USDT,
-        "last_regime": None,
-        "last_daily_report_date_utc": None,
-        "halted": False,
-        "halt_reason": None,
-        "orders_history": [],
-    },
+      "rules": {
+          "minSz": min_sz_str,
+          "minBuyWithFeeBuffer": min_buy_with_fee_buffer_str,
+          "lotSz": lot_sz_str,
+          "tickSz": tick_sz_str,
+      },
+      "market": {
+          "close": close_now,
+          "regime": reg_now,
+          "signal": sig_now,
+          "mode": mode_now,
+          "proba_up": round(p_now, 4),
+      },
+      "bot_isolated_account": {
+          "budget_cap_usdt": BOT_BUDGET_CAP_USDT,
+          "bot_usdt_free": state["bot_usdt_free"],
+          "bot_btc_held": state["bot_btc_held"],
+          "bot_equity_usdt": bot_equity_after,
+          "day_return_pct": day_ret_after,
+          "halted": state["halted"],
+      },
       "action_taken": action_taken,
   }
   with open(LOG_PATH, "a", encoding="utf-8") as f:
@@ -400,10 +413,18 @@ def run_cycle():
 
   print(f"[{now_utc.isoformat()}] {INST_ID}={close_now:,.2f} | {reg_now}/{sig_now} | Eq={bot_equity_after:.4f} | {action_taken}")
 
-  is_daily_heartbeat = (NOTIFY_HEARTBEAT_HOUR_UTC is not None) and (now_utc.hour == NOTIFY_HEARTBEAT_HOUR_UTC)
+  is_daily_heartbeat = NOTIFY_DAILY_REPORT and (state.get("last_daily_report_date_utc") != today_str)
   should_notify = trade_happened or just_halted or (NOTIFY_ON_REGIME_CHANGE and regime_changed) or is_daily_heartbeat
   if should_notify:
-    header_tag = "🚨 KILL-SWITCH" if just_halted else ("✅ KHỚP LỆNH" if trade_happened else ("🔄 ĐỔI PHA THỊ TRƯỜNG" if regime_changed else "📊 BÁO CÁO NGÀY"))
+    header_tag = (
+        "🚨 KILL-SWITCH"
+        if just_halted
+        else (
+            "✅ KHỚP LỆNH"
+            if trade_happened
+            else ("🔄 ĐỔI PHA THỊ TRƯỜNG" if regime_changed else "📊 BÁO CÁO NGÀY")
+        )
+    )
     tg_msg = (
         f"<b>{header_tag} | BÀI 61 OKX DEMO</b>\n"
         f"• Live Locked: <code>{LIVE_TRADING_ENABLED}</code>\n"
@@ -413,7 +434,9 @@ def run_cycle():
         f"• Equity: <code>{bot_equity_after:.4f} USDT</code> ({day_ret_after:+.2f}%)\n"
         f"• Hành động: <code>{action_taken}</code>"
     )
-    send_telegram_alert(tg_msg)
+    if send_telegram_alert(tg_msg) and is_daily_heartbeat:
+      state["last_daily_report_date_utc"] = today_str
+      save_bot_state(state)
 
 
 if __name__ == "__main__":
