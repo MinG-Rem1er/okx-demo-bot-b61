@@ -7,5 +7,6 @@
   "last_regime": "BEAR",
   "halted": false,
   "halt_reason": null,
-  "orders_history": []
+  "orders_history": [],
+  "last_daily_report_date_utc": "2026-11-26"
 }
