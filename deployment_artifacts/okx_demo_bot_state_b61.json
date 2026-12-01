@@ -2,11 +2,11 @@
   "budget_cap_usdt": 39.37,
   "bot_usdt_free": 39.37,
   "bot_btc_held": 0.0,
-  "day_date_utc": "2026-11-30",
+  "day_date_utc": "2026-12-01",
   "day_start_equity_usdt": 39.37,
   "last_regime": "BEAR",
   "halted": false,
   "halt_reason": null,
   "orders_history": [],
-  "last_daily_report_date_utc": "2026-11-30"
+  "last_daily_report_date_utc": "2026-12-01"
 }
