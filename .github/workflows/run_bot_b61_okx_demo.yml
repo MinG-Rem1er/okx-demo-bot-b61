@@ -3,7 +3,7 @@ name: Run Bot Bai 61 OKX Demo (Hourly)
 on:
   schedule:
     # Chạy tại phút thứ 2 mỗi giờ (UTC) ngay sau khi đóng nến 1H / 1D
-    - cron: '2 * * * *'
+    - cron: '37 * * * *'
   # Cho phép bấm chạy thử thủ công bất cứ lúc nào trên tab Actions
   workflow_dispatch:
 
