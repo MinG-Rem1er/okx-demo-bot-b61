@@ -1,0 +1,15 @@
+{
+  "budget_cap_usdt": 59.06,
+  "bot_usdt_free": 4849.994656,
+  "bot_btc_held": 1.0,
+  "day_date_utc": "2026-12-10",
+  "day_start_equity_usdt": 59.06,
+  "peak_equity_usdt": 52366.094656,
+  "last_regime": null,
+  "halted": true,
+  "halt_reason": "Số dư bot lệch sàn OKX >1%, cần kiểm tra thủ công",
+  "last_trade_ts": null,
+  "last_entry_px": null,
+  "stop_loss_px": null,
+  "sl_order_id": null
+}
