@@ -61,6 +61,11 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 OKX_BASE_URL = os.getenv("OKX_BASE_URL", "https://www.okx.com")
 INST_ID = os.getenv("INST_ID", "BTC-USDT")
+# Đa cặp: khai báo INST_IDS="BTC-USDT,ETH-USDT" để bot quản lý nhiều cặp,
+# mỗi cặp có sổ riêng và chia đều vốn. Mặc định chỉ chạy cặp BTC-USDT.
+INST_IDS = [
+    s.strip() for s in (os.getenv("INST_IDS") or INST_ID).split(",") if s.strip()
+] or [INST_ID]
 
 CAPITAL_VND = float(os.getenv("CAPITAL_VND", "1500000"))
 VND_PER_USDT = float(os.getenv("VND_PER_USDT", "25400"))
@@ -73,11 +78,26 @@ FEE_BUFFER_MULTIPLIER = float(os.getenv("FEE_BUFFER_MULTIPLIER", "1.005"))
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "180"))
 RECONCILE_MODE = (os.getenv("RECONCILE_MODE") or "strict").lower()
 NOTIFY_DAILY_REPORT = (os.getenv("NOTIFY_DAILY_REPORT") or "true").lower() == "true"
+TAKE_PROFIT_ATR_MULT = float(os.getenv("TAKE_PROFIT_ATR_MULT", "3.0"))
+TRAILING_STOP_ENABLED = (os.getenv("TRAILING_STOP_ENABLED") or "true").lower() == "true"
+FEE_RATE = 0.001  # 0.1% mỗi chiều (market taker) - dùng để ước tính pnl khi SL/TP tự khớp
 
 STATE_DIR = os.path.join(BASE_DIR, "deployment_artifacts")
 os.makedirs(STATE_DIR, exist_ok=True)
-STATE_PATH = os.path.join(STATE_DIR, "bot_state.json")
+STATE_PATH = os.path.join(STATE_DIR, "bot_state.json")  # legacy, được migrate khi khởi động
 LOG_PATH = os.path.join(STATE_DIR, "execution.log")
+
+
+def state_path_for(inst_id: str) -> str:
+    return os.path.join(STATE_DIR, f"bot_state_{inst_id.replace('-', '_')}.json")
+
+
+def migrate_legacy_state():
+    """Chuyển bot_state.json cũ sang file state riêng của cặp đầu tiên."""
+    first_path = state_path_for(INST_IDS[0])
+    if os.path.exists(STATE_PATH) and not os.path.exists(first_path):
+        os.replace(STATE_PATH, first_path)
+        log.info(f"Đã migrate state cũ -> {first_path}")
 
 # Xoay vòng log đơn giản: giữ 1 bản cũ khi log vượt 2MB để repo không phình mãi
 if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 2 * 1024 * 1024:
@@ -178,27 +198,33 @@ def wait_order(inst_id: str, ord_id: str, retries: int = 8) -> dict:
 
 # ---------------- State management ----------------
 def new_state(today: str, ref_price: float) -> dict:
+    pair_budget = round(BOT_BUDGET_CAP_USDT / max(len(INST_IDS), 1), 2)
     return {
-        "budget_cap_usdt": BOT_BUDGET_CAP_USDT,
-        "bot_usdt_free": BOT_BUDGET_CAP_USDT,
+        "budget_cap_usdt": pair_budget,
+        "bot_usdt_free": pair_budget,
         "bot_btc_held": 0.0,
         "day_date_utc": today,
-        "day_start_equity_usdt": BOT_BUDGET_CAP_USDT,
-        "peak_equity_usdt": BOT_BUDGET_CAP_USDT,
+        "day_start_equity_usdt": pair_budget,
+        "peak_equity_usdt": pair_budget,
         "last_regime": None,
         "halted": False,
         "halt_reason": None,
         "last_trade_ts": None,
         "last_entry_px": None,
+        "entry_ts": None,
+        "stop_dist_px": None,
         "stop_loss_px": None,
         "sl_order_id": None,
+        "take_profit_px": None,
+        "tp_order_id": None,
+        "orders_history": [],
     }
 
 
-def load_state(today: str, ref_price: float) -> dict:
-    if os.path.exists(STATE_PATH):
+def load_state(today: str, ref_price: float, state_path: str) -> dict:
+    if os.path.exists(state_path):
         try:
-            with open(STATE_PATH, "r", encoding="utf-8") as f:
+            with open(state_path, "r", encoding="utf-8") as f:
                 st = json.load(f)
         except Exception:
             st = new_state(today, ref_price)
@@ -219,8 +245,8 @@ def load_state(today: str, ref_price: float) -> dict:
     return st
 
 
-def save_state(st: dict):
-    with open(STATE_PATH, "w", encoding="utf-8") as f:
+def save_state(st: dict, state_path: str):
+    with open(state_path, "w", encoding="utf-8") as f:
         json.dump(st, f, indent=2, ensure_ascii=False)
 
 
@@ -264,6 +290,145 @@ def reconcile(state: dict, close_price: float) -> dict:
     except Exception as exc:
         log.error(f"Reconcile lỗi: {exc}")
     return state
+
+
+# ---------------- Algo orders (SL/TP) & đồng bộ sổ ----------------
+def place_trigger_algo(inst_id: str, sz_str: str, trig_px: str) -> str | None:
+    """Đặt lệnh algo trigger bán (dùng cho cả SL và TP). Trả algoId hoặc None."""
+    try:
+        resp = okx_request("POST", "/api/v5/trade/order-algo", body={
+            "instId": inst_id,
+            "tdMode": "cash",
+            "side": "sell",
+            "ordType": "trigger",
+            "sz": sz_str,
+            "triggerPx": trig_px,
+            "orderPx": "-1",
+            "triggerPxType": "last",
+        }, private=True)
+        if resp.get("code") == "0" and resp.get("data"):
+            return resp["data"][0].get("algoId")
+        log.error(f"Đặt algo trigger thất bại: {resp.get('data')}")
+    except Exception as exc:
+        log.error(f"Đặt algo trigger lỗi: {exc}")
+    return None
+
+
+def cancel_algo(inst_id: str, algo_id: str) -> bool:
+    try:
+        resp = okx_request("POST", "/api/v5/trade/cancel-algos", body=[
+            {"instId": inst_id, "algoId": algo_id}
+        ], private=True)
+        return resp.get("code") == "0"
+    except Exception as exc:
+        log.error(f"Hủy algo lỗi: {exc}")
+        return False
+
+
+def get_algo(inst_id: str, algo_id: str) -> dict:
+    try:
+        resp = okx_request("GET", f"/api/v5/trade/order-algo?instId={inst_id}&algoId={algo_id}", private=True)
+        if resp.get("code") == "0" and resp.get("data"):
+            return resp["data"][0]
+    except Exception as exc:
+        log.error(f"Tra algo lỗi: {exc}")
+    return {}
+
+
+def close_trade_record(state: dict, exit_px: float, btc_sz: float, reason: str, now) -> dict:
+    """Ghi lệnh đã đóng vào lịch sử (dùng cho Kelly sizing & scoreboard)."""
+    entry_px = float(state.get("last_entry_px") or 0)
+    pnl_pct = ((exit_px / entry_px) - 1) * 100 if entry_px else 0.0
+    tr = {
+        "entry_ts": state.get("entry_ts"),
+        "exit_ts": now.isoformat(),
+        "entry_px": entry_px,
+        "exit_px": exit_px,
+        "btc": round(btc_sz, 8),
+        "pnl_pct": round(pnl_pct, 4),
+        "reason": reason,
+    }
+    state.setdefault("orders_history", []).append(tr)
+    state["entry_ts"] = None
+    state["stop_dist_px"] = None
+    state["stop_loss_px"] = None
+    state["take_profit_px"] = None
+    state["sl_order_id"] = None
+    state["tp_order_id"] = None
+    return tr
+
+
+def sync_orphan_algos(state: dict, inst_id: str, now) -> str | None:
+    """Đồng bộ sổ bot khi SL/TP tự khớp trên sàn ngoài vòng kiểm soát của code."""
+    notes = []
+    triggered = None
+    for id_key, reason in (("sl_order_id", "stop_loss"), ("tp_order_id", "take_profit")):
+        algo_id = state.get(id_key)
+        if not algo_id:
+            continue
+        od = get_algo(inst_id, algo_id)
+        st = od.get("state") or "not_found"
+        if st in ("live", "pause"):
+            continue
+        if st == "effective":  # đã kích hoạt và khớp
+            triggered = (reason, float(od.get("actualSz") or 0), float(od.get("actualPx") or 0))
+            break
+        log.warning(f"Algo {algo_id} ({reason}) không còn hiệu lực: state={st}")
+        state[id_key] = None
+        notes.append(f"{reason.upper()}_CLEARED (state={st})")
+
+    if triggered:
+        reason, actual_sz, actual_px = triggered
+        if actual_sz <= 0:
+            actual_sz = float(state.get("bot_btc_held") or 0)
+        if actual_px <= 0:
+            actual_px = float(state.get("stop_loss_px") or state.get("take_profit_px") or 0)
+        # hủy lệnh còn lại (TP nếu SL khớp và ngược lại)
+        for id_key in ("sl_order_id", "tp_order_id"):
+            if state.get(id_key):
+                cancel_algo(inst_id, state[id_key])
+        if actual_sz > 0 and actual_px > 0:
+            proceeds = actual_sz * actual_px * (1 - FEE_RATE)
+            state["bot_btc_held"] = round(max(0.0, state["bot_btc_held"] - actual_sz), 8)
+            state["bot_usdt_free"] = round(state["bot_usdt_free"] + proceeds, 6)
+            tr = close_trade_record(state, actual_px, actual_sz, reason, now)
+            notes.append(
+                f"{reason.upper()}_TRIGGERED {actual_sz:.8f} BTC @ {actual_px:,.2f} (pnl {tr['pnl_pct']:+.2f}%)"
+            )
+    return "; ".join(notes) if notes else None
+
+
+def kelly_weight(state: dict) -> float | None:
+    """Tỷ lệ vốn theo fractional Kelly từ lịch sử lệnh đã đóng. None nếu chưa đủ mẫu."""
+    closed = [t for t in (state.get("orders_history") or []) if t.get("pnl_pct") is not None]
+    if len(closed) < 10:
+        return None
+    wins = [t["pnl_pct"] for t in closed if t["pnl_pct"] > 0]
+    losses = [abs(t["pnl_pct"]) for t in closed if t["pnl_pct"] <= 0]
+    if not wins or not losses:
+        return None
+    win_rate = len(wins) / len(closed)
+    reward_ratio = (sum(wins) / len(wins)) / (sum(losses) / len(losses))
+    kelly = win_rate - (1 - win_rate) / reward_ratio
+    if kelly <= 0:
+        return 0.15  # Kelly âm: giữ mức tối thiểu thận trọng thay vì bỏ lỡ cơ hội
+    return float(np.clip(kelly / 4, 0.15, MAX_WEIGHT_CAP))
+
+
+def build_scoreboard(state: dict) -> str:
+    """Tóm tắt hiệu suất từ lịch sử lệnh để chèn vào báo cáo Telegram."""
+    closed = [t for t in (state.get("orders_history") or []) if t.get("pnl_pct") is not None]
+    if not closed:
+        return "• Chưa có lệnh nào đóng."
+    wins = [t["pnl_pct"] for t in closed if t["pnl_pct"] > 0]
+    losses = [abs(t["pnl_pct"]) for t in closed if t["pnl_pct"] <= 0]
+    gross_win = sum(wins)
+    gross_loss = sum(losses)
+    pf = f"{gross_win / gross_loss:.2f}" if gross_loss > 0 else "∞"
+    return (
+        f"• Lệnh đã đóng: <b>{len(closed)}</b> | win rate <b>{len(wins) / len(closed) * 100:.1f}%</b>\n"
+        f"• Profit factor: <b>{pf}</b> | tổng PnL: <b>{sum(t['pnl_pct'] for t in closed):+.2f}%</b>"
+    )
 
 
 # ---------------- Chiến lược Bài 61 (giữ nguyên sinh tín hiệu) ----------------
@@ -377,20 +542,20 @@ def send_telegram(message: str) -> bool:
 
 
 # ---------------- Chu kỳ chính ----------------
-def run_cycle():
+def run_pair_cycle(inst_id: str):
     now = datetime.now(timezone.utc)
     today = now.strftime("%Y-%m-%d")
 
     # 1. Thị trường & nến 1D
     inst_info = okx_request(
-        "GET", f"/api/v5/public/instruments?instType=SPOT&instId={INST_ID}", private=False
+        "GET", f"/api/v5/public/instruments?instType=SPOT&instId={inst_id}", private=False
     )["data"][0]
     min_sz_str = inst_info["minSz"]
     lot_sz_str = inst_info["lotSz"]
     tick_sz_str = inst_info["tickSz"]
 
     candles_res = okx_request(
-        "GET", f"/api/v5/market/candles?instId={INST_ID}&bar=1D&limit=240", private=False
+        "GET", f"/api/v5/market/candles?instId={inst_id}&bar=1D&limit=240", private=False
     )
     raw_candles = list(reversed(candles_res["data"]))
     df = pd.DataFrame([
@@ -424,8 +589,15 @@ def run_cycle():
     signal, mode, p_now, close_now, atr_now = get_signal(df)
 
     # 2. Trạng thái & rủi ro
-    state = load_state(today, close_now)
-    state = reconcile(state, close_now)
+    state_path = state_path_for(inst_id)
+    state = load_state(today, close_now, state_path)
+    orphan_note = sync_orphan_algos(state, inst_id, now)
+    if orphan_note:
+        log.info(f"Đồng bộ algo: {orphan_note}")
+    if len(INST_IDS) == 1:
+        state = reconcile(state, close_now)
+    else:
+        log.info("Reconcile bỏ qua ở chế độ đa cặp (tài khoản dùng chung).")
 
     equity = state["bot_usdt_free"] + state["bot_btc_held"] * close_now
     if equity > state.get("peak_equity_usdt", equity):
@@ -449,6 +621,26 @@ def run_cycle():
         and (now - datetime.fromisoformat(last_trade)).total_seconds() < COOLDOWN_MINUTES * 60
     )
 
+    # Trailing stop: chỉ dời SL lên (ratchet), không bao giờ hạ xuống
+    trailing_note = None
+    if (
+        TRAILING_STOP_ENABLED
+        and state["bot_btc_held"] > 0
+        and state.get("sl_order_id")
+        and state.get("stop_dist_px")
+        and EXECUTION_ALLOWED
+    ):
+        new_sl_px = floor_to_step(close_now - state["stop_dist_px"], tick_sz_str)
+        old_sl_px = float(state.get("stop_loss_px") or 0)
+        if float(new_sl_px) > old_sl_px * 1.001:
+            if cancel_algo(inst_id, state["sl_order_id"]):
+                new_id = place_trigger_algo(
+                    inst_id, floor_to_step(state["bot_btc_held"], lot_sz_str), new_sl_px
+                )
+                state["sl_order_id"] = new_id
+                state["stop_loss_px"] = float(new_sl_px)
+                trailing_note = f"TRAIL_SL→{new_sl_px}"
+
     # 3. Thực thi
     action = "NO_ACTION"
     trade_happened = False
@@ -466,7 +658,9 @@ def run_cycle():
     elif signal == "BUY" and Decimal(str(state["bot_btc_held"])) < Decimal(min_sz_str):
         stop_dist = min(2.4 * max(atr_now, close_now * 0.015), 0.065 * close_now)
         stop_pct = max(stop_dist / max(close_now, 1e-6), 0.020)
-        target_w = float(np.clip(0.025 / stop_pct, 0.30, MAX_WEIGHT_CAP))
+        base_w = float(np.clip(0.025 / stop_pct, 0.30, MAX_WEIGHT_CAP))
+        kelly_w = kelly_weight(state)
+        target_w = kelly_w if kelly_w is not None else base_w
         alloc_usdt = min(state["bot_usdt_free"] * target_w, state["bot_usdt_free"] * 0.99)
         raw_btc_sz = alloc_usdt / close_now
         sz_str = floor_to_step(raw_btc_sz, lot_sz_str)
@@ -474,7 +668,7 @@ def run_cycle():
 
         if Decimal(sz_str) >= Decimal(min_buy_str) and (float(sz_str) * close_now) <= state["bot_usdt_free"]:
             ord_body = {
-                "instId": INST_ID,
+                "instId": inst_id,
                 "tdMode": "cash",
                 "side": "buy",
                 "ordType": "market",
@@ -484,7 +678,7 @@ def run_cycle():
             order_receipt = okx_request("POST", "/api/v5/trade/order", body=ord_body, private=True)
             if order_receipt.get("code") == "0" and order_receipt.get("data"):
                 ord_id = order_receipt["data"][0]["ordId"]
-                od = wait_order(INST_ID, ord_id)
+                od = wait_order(inst_id, ord_id)
                 fill_sz = float(od.get("accFillSz") or sz_str)
                 avg_px = float(od.get("avgPx") or close_now)
                 fee_val = abs(float(od.get("fee") or 0.0))
@@ -495,51 +689,40 @@ def run_cycle():
                 state["bot_btc_held"] = round(state["bot_btc_held"] + net_btc, 8)
                 state["last_trade_ts"] = now.isoformat()
                 state["last_entry_px"] = avg_px
+                state["entry_ts"] = now.isoformat()
+                state["stop_dist_px"] = round(stop_dist, 2)
 
-                # Đặt stop-loss server-side qua endpoint algo order
-                # (OKX không nhận ordType=conditional qua /trade/order cho spot)
+                # Đặt SL và TP server-side qua algo orders
                 sl_px = floor_to_step(avg_px - stop_dist, tick_sz_str)
-                sl_id = None
-                try:
-                    sl_resp = okx_request("POST", "/api/v5/trade/order-algo", body={
-                        "instId": INST_ID,
-                        "tdMode": "cash",
-                        "side": "sell",
-                        "ordType": "trigger",
-                        "sz": str(fill_sz),
-                        "triggerPx": str(sl_px),
-                        "orderPx": "-1",
-                        "triggerPxType": "last",
-                    }, private=True)
-                    if sl_resp.get("code") == "0" and sl_resp.get("data"):
-                        sl_id = sl_resp["data"][0].get("algoId")
-                    else:
-                        log.error(f"Đặt stop-loss bị từ chối: {sl_resp.get('data')}")
-                except Exception as exc:
-                    log.error(f"Đặt stop-loss lỗi: {exc}")
+                tp_px = floor_to_step(avg_px + TAKE_PROFIT_ATR_MULT * stop_dist, tick_sz_str)
+                sl_id = place_trigger_algo(inst_id, str(net_btc), sl_px)
+                tp_id = place_trigger_algo(inst_id, str(net_btc), tp_px)
 
-                state["stop_loss_px"] = sl_px
+                state["stop_loss_px"] = float(sl_px)
                 state["sl_order_id"] = sl_id
+                state["take_profit_px"] = float(tp_px)
+                state["tp_order_id"] = tp_id
                 trade_happened = True
-                action = f"BUY {fill_sz} BTC @ {avg_px:,.2f}, SL={sl_px:,.2f}"
+                sizing = f"w={target_w:.2f}{' (kelly)' if kelly_w is not None else ''}"
+                action = (
+                    f"BUY {fill_sz} BTC @ {avg_px:,.2f}, {sizing}, "
+                    f"SL={sl_px:,.2f} TP={tp_px:,.2f}"
+                )
             else:
                 action = f"BUY_REJECTED: {order_receipt.get('data', order_receipt)}"
         else:
             action = f"SKIP_MIN_SZ (sz={sz_str} < min_buffered={min_buy_str})"
 
     elif signal in ("SELL", "SHORT") and Decimal(str(state["bot_btc_held"])) >= Decimal(min_sz_str):
-        # Hủy stop-loss nếu còn (algo order hủy qua cancel-algos)
-        if state.get("sl_order_id"):
-            try:
-                okx_request("POST", "/api/v5/trade/cancel-algos", body=[
-                    {"instId": INST_ID, "algoId": state["sl_order_id"]}
-                ], private=True)
-            except Exception as exc:
-                log.error(f"Hủy stop-loss lỗi: {exc}")
+        # Hủy SL và TP nếu còn
+        for id_key in ("sl_order_id", "tp_order_id"):
+            if state.get(id_key):
+                cancel_algo(inst_id, state[id_key])
+                state[id_key] = None
 
         sz_str = floor_to_step(state["bot_btc_held"], lot_sz_str)
         ord_body = {
-            "instId": INST_ID,
+            "instId": inst_id,
             "tdMode": "cash",
             "side": "sell",
             "ordType": "market",
@@ -549,7 +732,7 @@ def run_cycle():
         order_receipt = okx_request("POST", "/api/v5/trade/order", body=ord_body, private=True)
         if order_receipt.get("code") == "0" and order_receipt.get("data"):
             ord_id = order_receipt["data"][0]["ordId"]
-            od = wait_order(INST_ID, ord_id)
+            od = wait_order(inst_id, ord_id)
             fill_sz = float(od.get("accFillSz") or sz_str)
             avg_px = float(od.get("avgPx") or close_now)
             fee_val = abs(float(od.get("fee") or 0.0))
@@ -558,17 +741,21 @@ def run_cycle():
             state["bot_btc_held"] = round(max(0.0, state["bot_btc_held"] - fill_sz), 8)
             state["bot_usdt_free"] = round(state["bot_usdt_free"] + got_usdt, 6)
             state["last_trade_ts"] = now.isoformat()
-            state["stop_loss_px"] = None
-            state["sl_order_id"] = None
+            tr = close_trade_record(state, avg_px, fill_sz, "signal", now)
             trade_happened = True
-            action = f"SELL {fill_sz} BTC @ {avg_px:,.2f}, nhận {got_usdt:,.2f} USDT"
+            action = f"SELL {fill_sz} BTC @ {avg_px:,.2f}, nhận {got_usdt:,.2f} USDT (pnl {tr['pnl_pct']:+.2f}%)"
         else:
             action = f"SELL_REJECTED: {order_receipt.get('data', order_receipt)}"
     else:
         action = f"NO_ACTION (signal={signal}, regime={mode}, held={state['bot_btc_held']:.8f})"
 
+    if orphan_note:
+        action = f"{orphan_note} | {action}"
+    if trailing_note:
+        action = f"{trailing_note} | {action}"
+
     # 4. Lưu state & log
-    save_state(state)
+    save_state(state, state_path)
     equity_after = state["bot_usdt_free"] + state["bot_btc_held"] * close_now
     day_ret_after = (equity_after / max(state["day_start_equity_usdt"], 1e-9) - 1) * 100
 
@@ -582,7 +769,7 @@ def run_cycle():
         "logged_at_utc": now.isoformat(),
         "environment": "OKX_DEMO_GITHUB_ACTIONS",
         "live_trading_enabled": bool(LIVE_TRADING_ENABLED),
-        "inst_id": INST_ID,
+        "inst_id": inst_id,
         "rules": {
             "minSz": min_sz_str,
             "minBuyWithFeeBuffer": min_buy_log,
@@ -610,7 +797,7 @@ def run_cycle():
         f.write(json.dumps(log_record, ensure_ascii=False) + "\n")
 
     log.info(
-        f"{INST_ID}={close_now:,.2f} | {mode}/{signal} (p={p_now:.4f}) | "
+        f"{inst_id}={close_now:,.2f} | {mode}/{signal} (p={p_now:.4f}) | "
         f"Eq={equity_after:.2f} ({day_ret_after:+.2f}%) | {action}"
     )
 
@@ -630,18 +817,24 @@ def run_cycle():
             f"• Giá: <code>{close_now:,.2f}</code> | {mode}/{signal} (p={p_now:.4f})\n"
             f"• USDT: <code>{state['bot_usdt_free']:.4f}</code> | BTC: <code>{state['bot_btc_held']:.8f}</code>\n"
             f"• Equity: <code>{equity_after:.2f}</code> ({day_ret_after:+.2f}%)\n"
-            f"• {action}"
+            f"• {action}\n"
+            f"{build_scoreboard(state)}"
         )
         if send_telegram(tg_msg) and is_daily_heartbeat:
             state["last_daily_report_date_utc"] = today
-            save_state(state)
+            save_state(state, state_path)
 
 
 if __name__ == "__main__":
-    try:
-        run_cycle()
-    except Exception as err:
-        log.error(traceback.format_exc())
-        err_txt = f"⚠️ <b>LỖI BOT OKX DEMO</b>\n<code>{type(err).__name__}: {err}</code>"
-        send_telegram(err_txt)
-        raise
+    migrate_legacy_state()
+    failed = []
+    for pair in INST_IDS:
+        log.info(f"=== Chu kỳ {pair} ===")
+        try:
+            run_pair_cycle(pair)
+        except Exception as err:
+            log.error(traceback.format_exc())
+            failed.append(pair)
+            send_telegram(f"⚠️ <b>LỖI BOT {pair}</b>\n<code>{type(err).__name__}: {err}</code>")
+    if failed:
+        raise RuntimeError(f"Chu kỳ lỗi ở các cặp: {', '.join(failed)}")

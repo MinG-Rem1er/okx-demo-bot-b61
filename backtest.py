@@ -139,11 +139,14 @@ def generate_signals(df: pd.DataFrame, proba: np.ndarray) -> list:
 
 
 # ---------------- Mô phỏng giao dịch ----------------
-def simulate(df: pd.DataFrame, signals: list) -> dict:
+def simulate(df: pd.DataFrame, signals: list, tp_mult: float | None = None,
+             trailing: bool = False) -> dict:
     cash = 10_000.0
     qty = 0.0
     entry_px = 0.0
     sl_px = 0.0
+    tp_px = 0.0
+    stop_dist = 0.0
     trades = []
     equity = []
     bars_in_position = 0
@@ -167,6 +170,7 @@ def simulate(df: pd.DataFrame, signals: list) -> dict:
                 qty = buy_qty
                 entry_px = open_px
                 sl_px = open_px - stop_dist
+                tp_px = open_px + tp_mult * stop_dist if tp_mult else 0.0
             elif sig in ("SELL", "SHORT") and qty > 0:
                 got = qty * open_px * (1 - FEE)
                 trades.append({
@@ -176,7 +180,8 @@ def simulate(df: pd.DataFrame, signals: list) -> dict:
                 cash += got
                 qty = 0.0
 
-        # 2) Stop-loss trong nến hiện tại (sau khi có thể vừa vào lệnh ở open)
+        # 2) Stop-loss / Take-profit trong nến hiện tại (sau khi có thể vừa vào lệnh ở open)
+        # Ưu tiên SL trước TP khi cùng nến (giả định thận trọng)
         if qty > 0 and row["Low"] <= sl_px:
             got = qty * sl_px * (1 - FEE)
             trades.append({
@@ -185,6 +190,18 @@ def simulate(df: pd.DataFrame, signals: list) -> dict:
             })
             cash += got
             qty = 0.0
+        elif qty > 0 and tp_px and row["High"] >= tp_px:
+            got = qty * tp_px * (1 - FEE)
+            trades.append({
+                "exit_t": t, "exit_px": tp_px, "reason": "take_profit",
+                "pnl_pct": (tp_px / entry_px - 1) * 100,
+            })
+            cash += got
+            qty = 0.0
+
+        # 3) Trailing stop: ratchet SL theo giá đóng cửa (chỉ dời lên)
+        if trailing and qty > 0 and stop_dist > 0:
+            sl_px = max(sl_px, row["Close"] - stop_dist)
 
         if qty > 0:
             bars_in_position += 1
@@ -234,7 +251,11 @@ def main():
     signals = generate_signals(df, proba)
 
     print("Mô phỏng giao dịch ...")
-    res = simulate(df, signals)
+    variants = {
+        "SL cố định": simulate(df, signals),
+        "SL + TP (3x)": simulate(df, signals, tp_mult=3.0),
+        "SL + TP + trailing": simulate(df, signals, tp_mult=3.0, trailing=True),
+    }
 
     # Buy & Hold
     start_px = df["Close"].iloc[0]
@@ -242,33 +263,44 @@ def main():
     bh_ret = (end_px / start_px - 1) * 100
 
     days = (df["Open_Time"].iloc[-1] - df["Open_Time"].iloc[0]) / 86_400_000
-    print("\n" + "=" * 64)
+    print("\n" + "=" * 78)
     print(f"BACKTEST {INST_ID} 1D | {len(df)} nến (~{days/365:.1f} năm)")
-    print("=" * 64)
-    print(f"{'Chỉ số':<28} {'Chiến lược':>15} {'Buy & Hold':>15}")
-    print("-" * 64)
-    print(f"{'Tổng lợi nhuận %':<28} {res['total_return_pct']:>15.2f} {bh_ret:>15.2f}")
-    print(f"{'Max drawdown %':<28} {res['max_drawdown_pct']:>15.2f}")
-    print(f"{'Số lệnh':<28} {res['n_trades']:>15}")
-    print(f"{'Win rate %':<28} {res['win_rate_pct']:>15.2f}")
-    pf = res["profit_factor"]
-    print(f"{'Profit factor':<28} {(f'{pf:.2f}' if pf is not None else 'n/a'):>15}")
-    print(f"{'PnL trung bình mỗi lệnh %':<28} {res['avg_trade_pct']:>15.3f}")
-    reasons = {}
-    for tr in res["trades"]:
-        reasons[tr["reason"]] = reasons.get(tr["reason"], 0) + 1
-    print(f"{'Lý do thoát lệnh':<28} {reasons}")
-    print("=" * 64)
-    if res["total_return_pct"] > bh_ret and pf and pf > 1.2:
+    print("=" * 78)
+    header = f"{'Biến thể':<22} {'Return %':>10} {'MaxDD %':>9} {'Lệnh':>6} {'Win %':>7} {'PF':>6} {'Avg %':>7}"
+    print(header)
+    print("-" * 78)
+    for name, res in variants.items():
+        pf = res["profit_factor"]
+        print(
+            f"{name:<22} {res['total_return_pct']:>10.2f} {res['max_drawdown_pct']:>9.2f} "
+            f"{res['n_trades']:>6} {res['win_rate_pct']:>7.1f} "
+            f"{(f'{pf:.2f}' if pf is not None else 'n/a'):>6} {res['avg_trade_pct']:>7.2f}"
+        )
+    print(f"{'Buy & Hold':<22} {bh_ret:>10.2f}")
+    print("=" * 78)
+
+    best_name = max(variants, key=lambda k: variants[k]["total_return_pct"])
+    best = variants[best_name]
+    print(f"=> Biến thể tốt nhất: {best_name} ({best['total_return_pct']:+.2f}%)")
+    if best["total_return_pct"] > bh_ret and (best["profit_factor"] or 0) > 1.2:
         print("=> Có dấu hiệu lợi thế: tốt hơn Buy&Hold và profit factor > 1.2")
     else:
         print("=> CHƯA đủ bằng chứng lợi thế so với Buy & Hold.")
+    for name, res in variants.items():
+        reasons = {}
+        for tr in res["trades"]:
+            reasons[tr["reason"]] = reasons.get(tr["reason"], 0) + 1
+        print(f"   {name}: thoát lệnh {reasons}")
 
     summary_path = os.path.join(CACHE_DIR, "backtest_summary.json")
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump({
             "inst_id": INST_ID, "bars": len(df), "buy_hold_return_pct": bh_ret,
-            **{k: v for k, v in res.items() if k not in ("trades", "equity")},
+            "best_variant": best_name,
+            "variants": {
+                name: {k: v for k, v in res.items() if k not in ("trades", "equity")}
+                for name, res in variants.items()
+            },
         }, f, indent=2, ensure_ascii=False)
     print(f"Đã lưu tóm tắt: {summary_path}")
 

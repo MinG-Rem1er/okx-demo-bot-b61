@@ -56,6 +56,21 @@ Tải nến 1D lịch sử BTC-USDT từ OKX (public), mô phỏng đúng logic 
 python -m unittest discover -s tests -v
 ```
 
+## → Tính năng & cấu hình mới nhất
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `TAKE_PROFIT_ATR_MULT` | `3.0` | khoảng cách take-profit = N × khoảng cách stop-loss |
+| `TRAILING_STOP_ENABLED` | `true` | dời SL lên theo giá (chỉ dời lên, không bao giờ hạ) |
+| `INST_IDS` | `BTC-USDT` | danh sách cặp, cách nhau bởi dấu phẩy; vốn chia đều, mỗi cặp 1 sổ riêng |
+
+- **SL/TP server-side**: sau khi mua, bot đặt 2 lệnh algo `trigger` (stop-loss + take-profit) ngay trên OKX,
+  nên vẫn được bảo vệ dù bot không chạy.
+- **Đồng bộ SL/TP mồ côi**: mỗi chu kỳ bot kiểm tra trạng thái 2 lệnh algo; nếu đã khớp trên sàn thì cập nhật sổ và ghi lịch sử.
+- **Kelly sizing**: sau khi có ≥10 lệnh đã đóng, tỷ lệ vốn mỗi lệnh chuyển sang fractional Kelly (¼), giới hạn 15–50%.
+- **Scoreboard**: `python3 scoreboard.py` in bảng điểm; báo cáo ngày trên Telegram cũng kèm số liệu này.
+- **Health monitor**: workflow `Bot Health Monitor` chạy mỗi 30 phút, cảnh báo Telegram nếu bot im lặng >3h (cooldown 6h), báo lại khi hồi phục.
+
 ## Roadmap
 1. [ ] Chạy DEMO trên GitHub Actions 2–4 tuần, theo dõi reconcile số dư.
 2. [ ] Chuyển sang VPS, bật `LIVE_TRADING_ENABLED=true` với tiền thật.
