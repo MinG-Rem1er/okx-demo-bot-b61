@@ -102,7 +102,7 @@ def walk_forward_proba(df: pd.DataFrame) -> np.ndarray:
                 n_estimators=150, max_depth=4, min_samples_leaf=8,
                 class_weight="balanced", random_state=42, n_jobs=-1,
             )
-            model.fit(train_X[valid], train_y[valid])
+            model.fit(train_X.loc[valid], train_y[valid])
         if model is not None:
             proba[t] = model.predict_proba(df[FEAT_COLS].iloc[[t]])[0, 1]
     return proba
