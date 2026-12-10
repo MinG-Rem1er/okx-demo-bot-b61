@@ -1,0 +1,13 @@
+{
+  "inst_id": "BTC-USDT",
+  "bars": 2000,
+  "buy_hold_return_pct": 45.85626569828094,
+  "final_equity": 16256.437368621322,
+  "total_return_pct": 62.564373686213216,
+  "max_drawdown_pct": -21.85130097406489,
+  "n_trades": 39,
+  "win_rate_pct": 33.33333333333333,
+  "profit_factor": 2.276134273363964,
+  "avg_trade_pct": 3.7502332262480538,
+  "exposure_pct": 54.05
+}
