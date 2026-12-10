@@ -45,7 +45,7 @@ jobs:
           LIVE_TRADING_ENABLED: ${{ secrets.LIVE_TRADING_ENABLED }}
           DEMO_MODE: ${{ secrets.DEMO_MODE }}
           # Bật đặt lệnh trên OKX Demo (tách khỏi cờ tiền thật)
-          DEMO_ORDER_EXECUTION: ${{ secrets.DEMO_ORDER_EXECUTION || 'false' }}
+          DEMO_ORDER_EXECUTION: ${{ secrets.DEMO_ORDER_EXECUTION || 'true' }}
           INST_ID: ${{ secrets.INST_ID || 'BTC-USDT' }}
           CAPITAL_VND: ${{ secrets.CAPITAL_VND || '1500000' }}
           VND_PER_USDT: ${{ secrets.VND_PER_USDT || '25400' }}

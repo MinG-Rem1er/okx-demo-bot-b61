@@ -1,0 +1,62 @@
+name: Demo Order Roundtrip Test (Manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: okx-demo-bot-b61-state-lock
+  cancel-in-progress: false
+
+jobs:
+  run-roundtrip-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run demo roundtrip order test
+        env:
+          OKX_API_KEY: ${{ secrets.OKX_API_KEY || secrets.OKX_DEMO_API_KEY }}
+          OKX_API_SECRET: ${{ secrets.OKX_API_SECRET || secrets.OKX_DEMO_API_SECRET }}
+          OKX_PASSPHRASE: ${{ secrets.OKX_PASSPHRASE || secrets.OKX_DEMO_PASSPHRASE }}
+          DEMO_MODE: 'true'
+          LIVE_TRADING_ENABLED: 'false'
+          DEMO_ORDER_EXECUTION: 'true'
+          RECONCILE_MODE: 'off'
+          INST_ID: 'BTC-USDT'
+          TEST_NOTIONAL_USDT: '10'
+        run: |
+          python demo_order_test.py
+
+      - name: Commit dataset
+        if: always()
+        run: |
+          mkdir -p deployment_artifacts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deployment_artifacts/
+          if git diff --staged --quiet; then
+            echo "Không có dữ liệu mới trong deployment_artifacts/."
+          else
+            git commit -m "data(bot-b61): demo order roundtrip dataset [skip ci]"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "${{ github.ref_name }}"
+          fi
