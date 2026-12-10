@@ -1,0 +1,2 @@
+{"recorded_at_utc": "2026-12-10T16:13:27.852627+00:00", "record_type": "test_start", "instId": "BTC-USDT", "test_notional_usdt": 10.0, "sz": "0.00021072", "rules": {"minSz": "0.00002", "lotSz": "0.00000001", "tickSz": "0.1"}, "market_snapshot": {"last": 47455.2, "bid": 47455.2, "ask": 47457.1, "vol_24h": 149315.63559777, "daily_closes": [47623.5, 46384.1, 50578.1, 47464.5, 47450.2]}}
+{"recorded_at_utc": "2026-12-10T16:13:27.853198+00:00", "record_type": "test_error", "error_type": "TypeError", "error": "okx_request() got an unexpected keyword argument 'body_dict'"}
