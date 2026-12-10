@@ -111,7 +111,7 @@ def main():
 
     # ---------- Bước 1: market BUY ----------
     t0 = time.time()
-    buy_resp = okx_request("POST", "/api/v5/trade/order", body_dict={
+    buy_resp = okx_request("POST", "/api/v5/trade/order", body={
         "instId": INST_ID, "tdMode": "cash", "side": "buy",
         "ordType": "market", "sz": sz_str, "tgtCcy": "base_ccy",
     }, private=True)
@@ -133,7 +133,7 @@ def main():
 
     # ---------- Bước 2: đặt stop-loss conditional ----------
     sl_px = floor_to_step(avg_px * 0.98, tick_sz)
-    sl_resp = okx_request("POST", "/api/v5/trade/order", body_dict={
+    sl_resp = okx_request("POST", "/api/v5/trade/order", body={
         "instId": INST_ID, "tdMode": "cash", "side": "sell",
         "ordType": "conditional", "sz": str(net_btc),
         "triggerPx": str(sl_px), "orderPx": str(sl_px),
@@ -151,7 +151,7 @@ def main():
 
     # ---------- Bước 3: hủy stop-loss ----------
     if sl_id:
-        cancel_resp = okx_request("POST", "/api/v5/trade/cancel-order", body_dict={
+        cancel_resp = okx_request("POST", "/api/v5/trade/cancel-order", body={
             "instId": INST_ID, "ordId": sl_id,
         }, private=True)
         record("stop_loss_canceled", {
@@ -167,7 +167,7 @@ def main():
         record("sell_skipped", {"sell_sz": sell_sz, "minSz": min_sz})
     else:
         t1 = time.time()
-        sell_resp = okx_request("POST", "/api/v5/trade/order", body_dict={
+        sell_resp = okx_request("POST", "/api/v5/trade/order", body={
             "instId": INST_ID, "tdMode": "cash", "side": "sell",
             "ordType": "market", "sz": sell_sz, "tgtCcy": "base_ccy",
         }, private=True)
