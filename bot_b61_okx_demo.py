@@ -72,6 +72,7 @@ MAX_DRAWDOWN_PCT = float(os.getenv("MAX_DRAWDOWN_PCT", "-5.0"))
 FEE_BUFFER_MULTIPLIER = float(os.getenv("FEE_BUFFER_MULTIPLIER", "1.005"))
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "180"))
 RECONCILE_MODE = (os.getenv("RECONCILE_MODE") or "strict").lower()
+NOTIFY_DAILY_REPORT = (os.getenv("NOTIFY_DAILY_REPORT") or "true").lower() == "true"
 
 STATE_DIR = os.path.join(BASE_DIR, "deployment_artifacts")
 os.makedirs(STATE_DIR, exist_ok=True)
@@ -609,19 +610,27 @@ def run_cycle():
         f"Eq={equity_after:.2f} ({day_ret_after:+.2f}%) | {action}"
     )
 
-    # Thông báo Telegram (chỉ khi có sự kiện quan trọng)
-    should_notify = trade_happened or state["halted"]
+    # Thông báo Telegram (khi có sự kiện quan trọng hoặc báo cáo ngày đầu tiên)
+    is_daily_heartbeat = NOTIFY_DAILY_REPORT and (state.get("last_daily_report_date_utc") != today)
+    should_notify = trade_happened or state["halted"] or is_daily_heartbeat
     if should_notify:
-        tag = "🚨 DỪNG BOT" if state["halted"] else "✅ KHỚP LỆNH"
+        if state["halted"]:
+            tag = "🚨 DỪNG BOT"
+        elif trade_happened:
+            tag = "✅ KHỚP LỆNH"
+        else:
+            tag = "📊 BÁO CÁO NGÀY"
         tg_msg = (
-            f"<b>{tag} | OKX DEMO BTC-USDT</b>\n"
-            f"• Live: <code>{LIVE_TRADING_ENABLED}</code> | Demo: <code>{DEMO_MODE}</code>\n"
+            f"<b>{tag} | OKX {'DEMO' if DEMO_MODE else 'THẬT'} BTC-USDT</b>\n"
+            f"• Live: <code>{LIVE_TRADING_ENABLED}</code> | Demo: <code>{DEMO_MODE}</code> | Đặt lệnh: <code>{EXECUTION_ALLOWED}</code>\n"
             f"• Giá: <code>{close_now:,.2f}</code> | {mode}/{signal} (p={p_now:.4f})\n"
             f"• USDT: <code>{state['bot_usdt_free']:.4f}</code> | BTC: <code>{state['bot_btc_held']:.8f}</code>\n"
             f"• Equity: <code>{equity_after:.2f}</code> ({day_ret_after:+.2f}%)\n"
             f"• {action}"
         )
-        send_telegram(tg_msg)
+        if send_telegram(tg_msg) and is_daily_heartbeat:
+            state["last_daily_report_date_utc"] = today
+            save_state(state)
 
 
 if __name__ == "__main__":
