@@ -11,6 +11,7 @@ import logging
 import os
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -131,8 +132,13 @@ def okx_request(method: str, path: str, body: dict | None = None,
             req = urllib.request.Request(
                 f"{OKX_BASE_URL}{path}", data=data_bytes, headers=headers, method=method_u
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as http_err:
+                # OKX trả body JSON kèm sCode/sMsg kể cả khi HTTP 4xx: đọc để chẩn đoán
+                err_body = http_err.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"HTTP {http_err.code}: {err_body}") from http_err
         except Exception as exc:
             last_err = exc
             if attempt < retries:
@@ -494,7 +500,7 @@ def run_cycle():
                         "instId": INST_ID,
                         "tdMode": "cash",
                         "side": "sell",
-                        "ordType": "conditional",
+                        "ordType": "trigger",
                         "sz": str(fill_sz),
                         "triggerPx": str(sl_px),
                         "orderPx": "-1",

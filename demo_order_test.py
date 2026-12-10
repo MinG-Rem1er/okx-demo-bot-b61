@@ -135,7 +135,7 @@ def main():
     sl_px = floor_to_step(avg_px * 0.98, tick_sz)
     sl_resp = okx_request("POST", "/api/v5/trade/order-algo", body={
         "instId": INST_ID, "tdMode": "cash", "side": "sell",
-        "ordType": "conditional", "sz": str(net_btc),
+        "ordType": "trigger", "sz": str(net_btc),
         "triggerPx": str(sl_px), "orderPx": "-1",
         "triggerPxType": "last",
     }, private=True)
