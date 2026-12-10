@@ -40,7 +40,11 @@ def fetch_candles(inst_id: str, total_bars: int) -> pd.DataFrame:
         url = f"https://www.okx.com/api/v5/market/history-candles?instId={inst_id}&bar=1D&limit=100"
         if after:
             url += f"&after={after}"
-        with urllib.request.urlopen(url, timeout=20) as resp:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+        })
+        with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode())["data"]
         if not data:
             break
