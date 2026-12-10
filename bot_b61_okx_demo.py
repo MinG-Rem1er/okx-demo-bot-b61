@@ -67,6 +67,7 @@ DAILY_KILL_SWITCH_PCT = float(os.getenv("DAILY_KILL_SWITCH_PCT", "-3.0"))
 MAX_DRAWDOWN_PCT = float(os.getenv("MAX_DRAWDOWN_PCT", "-5.0"))
 FEE_BUFFER_MULTIPLIER = float(os.getenv("FEE_BUFFER_MULTIPLIER", "1.005"))
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "180"))
+RECONCILE_MODE = (os.getenv("RECONCILE_MODE") or "strict").lower()
 
 STATE_DIR = os.path.join(BASE_DIR, "deployment_artifacts")
 os.makedirs(STATE_DIR, exist_ok=True)
@@ -210,12 +211,25 @@ def save_state(st: dict):
 
 
 def reconcile(state: dict, close_price: float) -> dict:
-    """Đối chiếu sổ bot với số dư thực trên OKX. Nếu lệch >1% -> dừng bot."""
+    """Đối chiếu sổ bot với số dư thực trên OKX.
+
+    RECONCILE_MODE=strict (mặc định, dùng cho tiền thật với sub-account riêng):
+      lệch >1% -> dừng bot.
+    RECONCILE_MODE=off (dùng cho tài khoản demo dùng chung):
+      chỉ ghi log số dư thật, không dừng và không ghi đè sổ bot.
+    """
     try:
         bal = okx_request("GET", "/api/v5/account/balance?ccy=USDT,BTC", private=True)
         details = {d["ccy"]: d for d in bal["data"][0]["details"]}
         real_usdt = float(details.get("USDT", {}).get("cashBal", 0) or 0)
         real_btc = float(details.get("BTC", {}).get("cashBal", 0) or 0)
+
+        if RECONCILE_MODE != "strict":
+            log.info(
+                f"Reconcile OFF: sổ bot(usdt={state['bot_usdt_free']}, btc={state['bot_btc_held']}) | "
+                f"tài khoản OKX(usdt={real_usdt}, btc={real_btc})"
+            )
+            return state
 
         bot_usdt = state["bot_usdt_free"]
         bot_btc = state["bot_btc_held"]
@@ -229,9 +243,10 @@ def reconcile(state: dict, close_price: float) -> dict:
             )
             state["halted"] = True
             state["halt_reason"] = "Số dư bot lệch sàn OKX >1%, cần kiểm tra thủ công"
-
-        state["bot_usdt_free"] = round(real_usdt, 6)
-        state["bot_btc_held"] = round(real_btc, 8)
+            # Không ghi đè sổ bot khi lệch: giữ nguyên số liệu của bot để điều tra.
+        else:
+            state["bot_usdt_free"] = round(real_usdt, 6)
+            state["bot_btc_held"] = round(real_btc, 8)
     except Exception as exc:
         log.error(f"Reconcile lỗi: {exc}")
     return state

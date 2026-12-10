@@ -51,6 +51,9 @@ jobs:
           DAILY_KILL_SWITCH_PCT: ${{ secrets.DAILY_KILL_SWITCH_PCT || '-3.0' }}
           MAX_DRAWDOWN_PCT: ${{ secrets.MAX_DRAWDOWN_PCT || '-5.0' }}
           COOLDOWN_MINUTES: ${{ secrets.COOLDOWN_MINUTES || '180' }}
+          # Demo dùng chung tài khoản nên tắt đối chiếu tuyệt đối; khi chạy tiền thật
+          # trên sub-account riêng hãy đặt RECONCILE_MODE=strict trong .env của VPS.
+          RECONCILE_MODE: ${{ secrets.RECONCILE_MODE || 'off' }}
         run: |
           python bot_b61_okx_demo.py
 
