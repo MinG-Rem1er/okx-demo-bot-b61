@@ -26,6 +26,21 @@ python reconcile_check.py
 ```
 Script này đọc `bot_state.json` và gọi OKX API để lấy số dư thực, sau đó báo cáo chênh lệch.
 
+## Test đặt lệnh trên OKX Demo & thu dataset
+Workflow thủ công: **Demo Order Roundtrip Test (Manual)** (`.github/workflows/demo_order_roundtrip_test.yml`).
+
+Mỗi lần chạy, `demo_order_test.py` thực hiện trên OKX Demo:
+1. Market BUY ~10 USDT
+2. Đặt stop-loss (algo order `trigger`)
+3. Hủy stop-loss
+4. Market SELL toàn bộ vị thế
+
+Toàn bộ kết quả (order id, giá khớp, phí, latency, snapshot thị trường, PnL round-trip)
+được ghi vào `deployment_artifacts/demo_order_dataset.jsonl` và tự commit lên repo
+làm dữ liệu phân tích/phát triển model.
+
+> Lưu ý: nếu script lỗi giữa chừng sau bước BUY, vị thế mua có thể còn lại trên tài khoản demo.
+
 ## Roadmap
 1. [ ] Chạy DEMO trên GitHub Actions 2–4 tuần, theo dõi reconcile số dư.
 2. [ ] Chuyển sang VPS, bật `LIVE_TRADING_ENABLED=true` với tiền thật.
