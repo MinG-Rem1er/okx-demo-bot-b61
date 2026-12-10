@@ -42,8 +42,8 @@ def load_dotenv(env_path: str):
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 # ---------------- Cấu hình từ biến môi trường ----------------
-LIVE_TRADING_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
-DEMO_MODE = os.getenv("DEMO_MODE", "true").lower() == "true"
+LIVE_TRADING_ENABLED = (os.getenv("LIVE_TRADING_ENABLED") or "false").lower() == "true"
+DEMO_MODE = (os.getenv("DEMO_MODE") or "true").lower() == "true"
 
 OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
 OKX_API_SECRET = os.getenv("OKX_API_SECRET", "").strip()

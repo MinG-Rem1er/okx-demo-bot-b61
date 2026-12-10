@@ -35,7 +35,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
 OKX_API_SECRET = os.getenv("OKX_API_SECRET", "").strip()
 OKX_PASSPHRASE = os.getenv("OKX_PASSPHRASE", "").strip()
-DEMO_MODE = os.getenv("DEMO_MODE", "true").lower() == "true"
+DEMO_MODE = (os.getenv("DEMO_MODE") or "true").lower() == "true"
 OKX_BASE_URL = os.getenv("OKX_BASE_URL", "https://www.okx.com")
 INST_ID = os.getenv("INST_ID", "BTC-USDT")
 
