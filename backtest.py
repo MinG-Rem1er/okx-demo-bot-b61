@@ -93,7 +93,8 @@ def walk_forward_proba(df: pd.DataFrame) -> np.ndarray:
     model = None
     for t in range(60, len(df)):           # cần đủ dữ liệu khởi động
         if t % RETRAIN_EVERY == 0:
-            train_X = df[FEAT_COLS].iloc[:t]
+            # Train chỉ trên dữ liệu quá khứ; cắt cùng dải index để boolean mask align được
+            train_X = df[FEAT_COLS].iloc[:t - 1]
             train_y = target.iloc[:t - 1]   # target của bar t-1 cần close[t] -> loại
             valid = train_y.notna()
             if train_y[valid].nunique() < 2:
@@ -102,7 +103,7 @@ def walk_forward_proba(df: pd.DataFrame) -> np.ndarray:
                 n_estimators=150, max_depth=4, min_samples_leaf=8,
                 class_weight="balanced", random_state=42, n_jobs=-1,
             )
-            model.fit(train_X.loc[valid], train_y[valid])
+            model.fit(train_X[valid], train_y[valid])
         if model is not None:
             proba[t] = model.predict_proba(df[FEAT_COLS].iloc[[t]])[0, 1]
     return proba
