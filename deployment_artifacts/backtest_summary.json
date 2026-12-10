@@ -1,13 +1,38 @@
 {
   "inst_id": "BTC-USDT",
   "bars": 2000,
-  "buy_hold_return_pct": 45.85626569828094,
-  "final_equity": 16256.437368621322,
-  "total_return_pct": 62.564373686213216,
-  "max_drawdown_pct": -21.85130097406489,
-  "n_trades": 39,
-  "win_rate_pct": 33.33333333333333,
-  "profit_factor": 2.276134273363964,
-  "avg_trade_pct": 3.7502332262480538,
-  "exposure_pct": 54.05
+  "buy_hold_return_pct": 45.165158917847315,
+  "best_variant": "SL cố định",
+  "variants": {
+    "SL cố định": {
+      "final_equity": 16256.437368621322,
+      "total_return_pct": 62.564373686213216,
+      "max_drawdown_pct": -21.85130097406489,
+      "n_trades": 39,
+      "win_rate_pct": 33.33333333333333,
+      "profit_factor": 2.276134273363964,
+      "avg_trade_pct": 3.7502332262480538,
+      "exposure_pct": 54.05
+    },
+    "SL + TP (3x)": {
+      "final_equity": 12640.042585724648,
+      "total_return_pct": 26.40042585724649,
+      "max_drawdown_pct": -20.102091501756814,
+      "n_trades": 62,
+      "win_rate_pct": 33.87096774193548,
+      "profit_factor": 1.4241687122327586,
+      "avg_trade_pct": 1.3294986930508794,
+      "exposure_pct": 52.0
+    },
+    "SL + TP + trailing": {
+      "final_equity": 11028.711922077871,
+      "total_return_pct": 10.287119220778717,
+      "max_drawdown_pct": -19.95030347670439,
+      "n_trades": 103,
+      "win_rate_pct": 40.77669902912621,
+      "profit_factor": 1.2057301220317715,
+      "avg_trade_pct": 0.5148516036711708,
+      "exposure_pct": 47.5
+    }
+  }
 }
