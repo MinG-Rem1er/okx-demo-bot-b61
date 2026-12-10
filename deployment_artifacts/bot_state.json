@@ -11,5 +11,6 @@
   "last_trade_ts": null,
   "last_entry_px": null,
   "stop_loss_px": null,
-  "sl_order_id": null
+  "sl_order_id": null,
+  "last_daily_report_date_utc": "2026-12-10"
 }
