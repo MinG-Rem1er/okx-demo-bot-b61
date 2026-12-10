@@ -78,8 +78,10 @@ FEE_BUFFER_MULTIPLIER = float(os.getenv("FEE_BUFFER_MULTIPLIER", "1.005"))
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", "180"))
 RECONCILE_MODE = (os.getenv("RECONCILE_MODE") or "strict").lower()
 NOTIFY_DAILY_REPORT = (os.getenv("NOTIFY_DAILY_REPORT") or "true").lower() == "true"
-TAKE_PROFIT_ATR_MULT = float(os.getenv("TAKE_PROFIT_ATR_MULT", "3.0"))
-TRAILING_STOP_ENABLED = (os.getenv("TRAILING_STOP_ENABLED") or "true").lower() == "true"
+TAKE_PROFIT_ATR_MULT = float(os.getenv("TAKE_PROFIT_ATR_MULT", "0"))  # 0 = tắt TP
+TRAILING_STOP_ENABLED = (os.getenv("TRAILING_STOP_ENABLED") or "false").lower() == "true"
+# Lưu ý: backtest 5.5 năm cho thấy TP (3x) và trailing làm hiệu suất KÉM đi
+# (+62.6% SL cố định -> +26.4% có TP -> +10.3% có trailing). Mặc định chỉ giữ SL.
 FEE_RATE = 0.001  # 0.1% mỗi chiều (market taker) - dùng để ước tính pnl khi SL/TP tự khớp
 
 STATE_DIR = os.path.join(BASE_DIR, "deployment_artifacts")
@@ -692,21 +694,24 @@ def run_pair_cycle(inst_id: str):
                 state["entry_ts"] = now.isoformat()
                 state["stop_dist_px"] = round(stop_dist, 2)
 
-                # Đặt SL và TP server-side qua algo orders
+                # Đặt SL và TP server-side qua algo orders (TP tắt nếu mult=0)
                 sl_px = floor_to_step(avg_px - stop_dist, tick_sz_str)
-                tp_px = floor_to_step(avg_px + TAKE_PROFIT_ATR_MULT * stop_dist, tick_sz_str)
                 sl_id = place_trigger_algo(inst_id, str(net_btc), sl_px)
-                tp_id = place_trigger_algo(inst_id, str(net_btc), tp_px)
+                tp_px = None
+                tp_id = None
+                if TAKE_PROFIT_ATR_MULT > 0:
+                    tp_px = floor_to_step(avg_px + TAKE_PROFIT_ATR_MULT * stop_dist, tick_sz_str)
+                    tp_id = place_trigger_algo(inst_id, str(net_btc), tp_px)
 
                 state["stop_loss_px"] = float(sl_px)
                 state["sl_order_id"] = sl_id
-                state["take_profit_px"] = float(tp_px)
+                state["take_profit_px"] = float(tp_px) if tp_px else None
                 state["tp_order_id"] = tp_id
                 trade_happened = True
                 sizing = f"w={target_w:.2f}{' (kelly)' if kelly_w is not None else ''}"
                 action = (
                     f"BUY {fill_sz} BTC @ {avg_px:,.2f}, {sizing}, "
-                    f"SL={sl_px:,.2f} TP={tp_px:,.2f}"
+                    f"SL={sl_px:,.2f}" + (f" TP={tp_px:,.2f}" if tp_px else "")
                 )
             else:
                 action = f"BUY_REJECTED: {order_receipt.get('data', order_receipt)}"

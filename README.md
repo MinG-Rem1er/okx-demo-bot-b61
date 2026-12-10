@@ -60,8 +60,8 @@ python -m unittest discover -s tests -v
 
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `TAKE_PROFIT_ATR_MULT` | `3.0` | khoảng cách take-profit = N × khoảng cách stop-loss |
-| `TRAILING_STOP_ENABLED` | `true` | dời SL lên theo giá (chỉ dời lên, không bao giờ hạ) |
+| `TAKE_PROFIT_ATR_MULT` | `0` (tắt) | khoảng cách take-profit = N × khoảng cách stop-loss; backtest cho thấy TP làm giảm hiệu suất |
+| `TRAILING_STOP_ENABLED` | `false` | dời SL lên theo giá; backtest cho thấy trailing làm giảm hiệu suất |
 | `INST_IDS` | `BTC-USDT` | danh sách cặp, cách nhau bởi dấu phẩy; vốn chia đều, mỗi cặp 1 sổ riêng |
 
 - **SL/TP server-side**: sau khi mua, bot đặt 2 lệnh algo `trigger` (stop-loss + take-profit) ngay trên OKX,
