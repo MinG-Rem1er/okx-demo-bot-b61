@@ -131,18 +131,18 @@ def main():
         "net_btc_after_fee": round(net_btc, 8),
     })
 
-    # ---------- Bước 2: đặt stop-loss conditional ----------
+    # ---------- Bước 2: đặt stop-loss conditional (algo order) ----------
     sl_px = floor_to_step(avg_px * 0.98, tick_sz)
-    sl_resp = okx_request("POST", "/api/v5/trade/order", body={
+    sl_resp = okx_request("POST", "/api/v5/trade/order-algo", body={
         "instId": INST_ID, "tdMode": "cash", "side": "sell",
         "ordType": "conditional", "sz": str(net_btc),
-        "triggerPx": str(sl_px), "orderPx": str(sl_px),
-        "triggerType": "fill_price",
+        "triggerPx": str(sl_px), "orderPx": "-1",
+        "triggerPxType": "last",
     }, private=True)
-    sl_id = (sl_resp.get("data") or [{}])[0].get("ordId") if sl_resp.get("code") == "0" else None
+    sl_id = (sl_resp.get("data") or [{}])[0].get("algoId") if sl_resp.get("code") == "0" else None
     record("stop_loss_placed", {
         "ok": sl_resp.get("code") == "0",
-        "ordId": sl_id,
+        "algoId": sl_id,
         "triggerPx": sl_px,
         "sz": str(net_btc),
         "response_code": sl_resp.get("code"),
@@ -151,12 +151,12 @@ def main():
 
     # ---------- Bước 3: hủy stop-loss ----------
     if sl_id:
-        cancel_resp = okx_request("POST", "/api/v5/trade/cancel-order", body={
-            "instId": INST_ID, "ordId": sl_id,
-        }, private=True)
+        cancel_resp = okx_request("POST", "/api/v5/trade/cancel-algos", body=[
+            {"instId": INST_ID, "algoId": sl_id},
+        ], private=True)
         record("stop_loss_canceled", {
             "ok": cancel_resp.get("code") == "0",
-            "ordId": sl_id,
+            "algoId": sl_id,
             "response_code": cancel_resp.get("code"),
             "response_data": cancel_resp.get("data"),
         })

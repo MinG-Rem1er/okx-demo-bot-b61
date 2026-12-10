@@ -470,7 +470,7 @@ def run_cycle():
                 "sz": sz_str,
                 "tgtCcy": "base_ccy",
             }
-            order_receipt = okx_request("POST", "/api/v5/trade/order", body_dict=ord_body, private=True)
+            order_receipt = okx_request("POST", "/api/v5/trade/order", body=ord_body, private=True)
             if order_receipt.get("code") == "0" and order_receipt.get("data"):
                 ord_id = order_receipt["data"][0]["ordId"]
                 od = wait_order(INST_ID, ord_id)
@@ -485,22 +485,25 @@ def run_cycle():
                 state["last_trade_ts"] = now.isoformat()
                 state["last_entry_px"] = avg_px
 
-                # Đặt stop-loss server-side ngay sau khi mua
+                # Đặt stop-loss server-side qua endpoint algo order
+                # (OKX không nhận ordType=conditional qua /trade/order cho spot)
                 sl_px = floor_to_step(avg_px - stop_dist, tick_sz_str)
                 sl_id = None
                 try:
-                    sl_resp = okx_request("POST", "/api/v5/trade/order", body_dict={
+                    sl_resp = okx_request("POST", "/api/v5/trade/order-algo", body={
                         "instId": INST_ID,
                         "tdMode": "cash",
                         "side": "sell",
                         "ordType": "conditional",
                         "sz": str(fill_sz),
                         "triggerPx": str(sl_px),
-                        "orderPx": str(sl_px),
-                        "triggerType": "fill_price",
+                        "orderPx": "-1",
+                        "triggerPxType": "last",
                     }, private=True)
                     if sl_resp.get("code") == "0" and sl_resp.get("data"):
-                        sl_id = sl_resp["data"][0].get("ordId")
+                        sl_id = sl_resp["data"][0].get("algoId")
+                    else:
+                        log.error(f"Đặt stop-loss bị từ chối: {sl_resp.get('data')}")
                 except Exception as exc:
                     log.error(f"Đặt stop-loss lỗi: {exc}")
 
@@ -514,12 +517,12 @@ def run_cycle():
             action = f"SKIP_MIN_SZ (sz={sz_str} < min_buffered={min_buy_str})"
 
     elif signal in ("SELL", "SHORT") and Decimal(str(state["bot_btc_held"])) >= Decimal(min_sz_str):
-        # Hủy stop-loss nếu còn
+        # Hủy stop-loss nếu còn (algo order hủy qua cancel-algos)
         if state.get("sl_order_id"):
             try:
-                okx_request("POST", "/api/v5/trade/cancel-order", body_dict={
-                    "instId": INST_ID, "ordId": state["sl_order_id"]
-                }, private=True)
+                okx_request("POST", "/api/v5/trade/cancel-algos", body=[
+                    {"instId": INST_ID, "algoId": state["sl_order_id"]}
+                ], private=True)
             except Exception as exc:
                 log.error(f"Hủy stop-loss lỗi: {exc}")
 
@@ -532,7 +535,7 @@ def run_cycle():
             "sz": sz_str,
             "tgtCcy": "base_ccy",
         }
-        order_receipt = okx_request("POST", "/api/v5/trade/order", body_dict=ord_body, private=True)
+        order_receipt = okx_request("POST", "/api/v5/trade/order", body=ord_body, private=True)
         if order_receipt.get("code") == "0" and order_receipt.get("data"):
             ord_id = order_receipt["data"][0]["ordId"]
             od = wait_order(INST_ID, ord_id)
