@@ -6,6 +6,8 @@ Chạy: python3 -m unittest discover -s tests -v
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -13,10 +15,14 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot_b61_okx_demo import (  # noqa: E402
+    MAX_WEIGHT_CAP,
     build_features,
+    build_scoreboard,
     ceil_to_step,
     floor_to_step,
     get_signal,
+    kelly_weight,
+    sync_orphan_algos,
 )
 
 
@@ -88,6 +94,68 @@ class TestSignal(unittest.TestCase):
         self.assertLessEqual(p_now, 1.0)
         self.assertGreater(close_now, 0)
         self.assertGreater(atr_now, 0)
+
+
+class TestKellyAndScoreboard(unittest.TestCase):
+    def test_kelly_none_with_few_trades(self):
+        self.assertIsNone(kelly_weight({"orders_history": [{"pnl_pct": 1.0}] * 5}))
+
+    def test_kelly_bounded_with_edge(self):
+        hist = [{"pnl_pct": 3.0}] * 6 + [{"pnl_pct": -1.0}] * 4
+        w = kelly_weight({"orders_history": hist})
+        self.assertIsNotNone(w)
+        self.assertGreaterEqual(w, 0.15)
+        self.assertLessEqual(w, MAX_WEIGHT_CAP)
+
+    def test_kelly_negative_edge_floor(self):
+        hist = [{"pnl_pct": 0.5}] * 3 + [{"pnl_pct": -2.0}] * 7
+        self.assertEqual(kelly_weight({"orders_history": hist}), 0.15)
+
+    def test_scoreboard_empty(self):
+        self.assertIn("Chưa có", build_scoreboard({}))
+
+    def test_scoreboard_stats(self):
+        hist = [{"pnl_pct": 2.0}, {"pnl_pct": -1.0}, {"pnl_pct": 4.0}]
+        s = build_scoreboard({"orders_history": hist})
+        self.assertIn("66.7%", s)   # 2/3 thắng
+        self.assertIn("6.00", s)     # profit factor 6/1
+
+
+class TestOrphanAlgoSync(unittest.TestCase):
+    def _state(self):
+        return {
+            "bot_btc_held": 0.001, "bot_usdt_free": 10.0, "last_entry_px": 100.0,
+            "entry_ts": None, "sl_order_id": "SL1", "tp_order_id": None,
+            "stop_loss_px": 95.0, "take_profit_px": None, "stop_dist_px": 5.0,
+            "orders_history": [],
+        }
+
+    def test_sl_triggered_updates_book(self):
+        state = self._state()
+        with mock.patch("bot_b61_okx_demo.get_algo",
+                        return_value={"state": "effective", "actualSz": "0.001", "actualPx": "95"}):
+            note = sync_orphan_algos(state, "BTC-USDT", datetime.now(timezone.utc))
+        self.assertIn("STOP_LOSS_TRIGGERED", note)
+        self.assertAlmostEqual(state["bot_btc_held"], 0.0)
+        self.assertGreater(state["bot_usdt_free"], 10.0)
+        self.assertEqual(len(state["orders_history"]), 1)
+        self.assertIsNone(state["sl_order_id"])
+
+    def test_sl_still_live_no_change(self):
+        state = self._state()
+        with mock.patch("bot_b61_okx_demo.get_algo", return_value={"state": "live"}):
+            note = sync_orphan_algos(state, "BTC-USDT", datetime.now(timezone.utc))
+        self.assertIsNone(note)
+        self.assertEqual(state["sl_order_id"], "SL1")
+        self.assertAlmostEqual(state["bot_btc_held"], 0.001)
+
+    def test_sl_canceled_clears_id(self):
+        state = self._state()
+        with mock.patch("bot_b61_okx_demo.get_algo", return_value={"state": "canceled"}):
+            note = sync_orphan_algos(state, "BTC-USDT", datetime.now(timezone.utc))
+        self.assertIn("CLEARED", note)
+        self.assertIsNone(state["sl_order_id"])
+        self.assertAlmostEqual(state["bot_btc_held"], 0.001)  # giữ hàng, chỉ xóa id
 
 
 if __name__ == "__main__":
