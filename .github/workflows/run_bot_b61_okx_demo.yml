@@ -2,16 +2,13 @@ name: Run Bot Bai 61 OKX Demo (Hourly)
 
 on:
   schedule:
-    # Chạy tại phút thứ 2 mỗi giờ (UTC) ngay sau khi đóng nến 1H / 1D
+    # Chạy tại phút thứ 37 mỗi giờ (UTC)
     - cron: '37 * * * *'
-  # Cho phép bấm chạy thử thủ công bất cứ lúc nào trên tab Actions
   workflow_dispatch:
 
-# Cấp quyền ghi để workflow tự commit & push file state JSON vào repo
 permissions:
   contents: write
 
-# Chống chạy chồng chéo nếu GitHub delay lịch cron, tránh xung đột file state JSON
 concurrency:
   group: okx-demo-bot-b61-state-lock
   cancel-in-progress: false
@@ -38,13 +35,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Bot Bai 61 (OKX Demo | Live Locked)
+      - name: Run Bot Bai 61 (OKX Demo)
         env:
-          OKX_DEMO_API_KEY: ${{ secrets.OKX_DEMO_API_KEY }}
-          OKX_DEMO_API_SECRET: ${{ secrets.OKX_DEMO_API_SECRET }}
-          OKX_DEMO_PASSPHRASE: ${{ secrets.OKX_DEMO_PASSPHRASE }}
+          OKX_API_KEY: ${{ secrets.OKX_API_KEY }}
+          OKX_API_SECRET: ${{ secrets.OKX_API_SECRET }}
+          OKX_PASSPHRASE: ${{ secrets.OKX_PASSPHRASE }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LIVE_TRADING_ENABLED: ${{ secrets.LIVE_TRADING_ENABLED }}
+          DEMO_MODE: ${{ secrets.DEMO_MODE }}
+          INST_ID: ${{ secrets.INST_ID || 'BTC-USDT' }}
+          CAPITAL_VND: ${{ secrets.CAPITAL_VND || '1500000' }}
+          VND_PER_USDT: ${{ secrets.VND_PER_USDT || '25400' }}
+          MAX_WEIGHT_CAP: ${{ secrets.MAX_WEIGHT_CAP || '0.30' }}
+          DAILY_KILL_SWITCH_PCT: ${{ secrets.DAILY_KILL_SWITCH_PCT || '-3.0' }}
+          MAX_DRAWDOWN_PCT: ${{ secrets.MAX_DRAWDOWN_PCT || '-5.0' }}
+          COOLDOWN_MINUTES: ${{ secrets.COOLDOWN_MINUTES || '180' }}
         run: |
           python bot_b61_okx_demo.py
 
