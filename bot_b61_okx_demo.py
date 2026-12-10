@@ -79,6 +79,10 @@ os.makedirs(STATE_DIR, exist_ok=True)
 STATE_PATH = os.path.join(STATE_DIR, "bot_state.json")
 LOG_PATH = os.path.join(STATE_DIR, "execution.log")
 
+# Xoay vòng log đơn giản: giữ 1 bản cũ khi log vượt 2MB để repo không phình mãi
+if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 2 * 1024 * 1024:
+    os.replace(LOG_PATH, LOG_PATH + ".1")
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",

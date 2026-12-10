@@ -9,3 +9,4 @@ venv/
 .venv/
 *.log
 .DS_Store
+deployment_artifacts/bt_*.csv

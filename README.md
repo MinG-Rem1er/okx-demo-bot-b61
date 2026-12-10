@@ -41,6 +41,21 @@ làm dữ liệu phân tích/phát triển model.
 
 > Lưu ý: nếu script lỗi giữa chừng sau bước BUY, vị thế mua có thể còn lại trên tài khoản demo.
 
+## Backtest chiến lược
+```bash
+python backtest.py --bars 2000
+```
+Tải nến 1D lịch sử BTC-USDT từ OKX (public), mô phỏng đúng logic tín hiệu của bot với:
+- RandomForest train **walk-forward** (chỉ dùng dữ liệu quá khứ, retrain mỗi 20 bar)
+- Vào lệnh ở giá mở cửa nến kế tiếp sau tín hiệu (không lookahead)
+- Phí 0.1%/chiều, stop-loss khớp trong nến theo giá Low
+- So sánh với Buy & Hold; lưu tóm tắt vào `deployment_artifacts/backtest_summary.json`
+
+## Unit tests
+```bash
+python -m unittest discover -s tests -v
+```
+
 ## Roadmap
 1. [ ] Chạy DEMO trên GitHub Actions 2–4 tuần, theo dõi reconcile số dư.
 2. [ ] Chuyển sang VPS, bật `LIVE_TRADING_ENABLED=true` với tiền thật.
