@@ -44,6 +44,9 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 # ---------------- Cấu hình từ biến môi trường ----------------
 LIVE_TRADING_ENABLED = (os.getenv("LIVE_TRADING_ENABLED") or "false").lower() == "true"
 DEMO_MODE = (os.getenv("DEMO_MODE") or "true").lower() == "true"
+DEMO_ORDER_EXECUTION = (os.getenv("DEMO_ORDER_EXECUTION") or "false").lower() == "true"
+# Đặt lệnh chỉ khi: bật tiền thật, HOẶC đang demo và bật đặt lệnh demo.
+EXECUTION_ALLOWED = LIVE_TRADING_ENABLED or (DEMO_MODE and DEMO_ORDER_EXECUTION)
 
 OKX_API_KEY = os.getenv("OKX_API_KEY", "").strip()
 OKX_API_SECRET = os.getenv("OKX_API_SECRET", "").strip()
@@ -441,8 +444,11 @@ def run_cycle():
 
     if state["halted"]:
         action = f"HALTED: {state['halt_reason']}"
-    elif not LIVE_TRADING_ENABLED:
-        action = "DRY_RUN (LIVE_TRADING_ENABLED=false)"
+    elif not EXECUTION_ALLOWED:
+        action = (
+            f"DRY_RUN (LIVE_TRADING_ENABLED={LIVE_TRADING_ENABLED}, "
+            f"DEMO_MODE={DEMO_MODE}, DEMO_ORDER_EXECUTION={DEMO_ORDER_EXECUTION})"
+        )
     elif in_cooldown:
         remaining = int(COOLDOWN_MINUTES - (now - datetime.fromisoformat(last_trade)).total_seconds() / 60)
         action = f"COOLDOWN (còn {remaining}p)"
